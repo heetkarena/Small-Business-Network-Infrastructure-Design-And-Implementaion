@@ -1,4 +1,4 @@
-# Aevvora-Technologies-Network – Network Configuration Pack
+# Aevvora-Technologies Network Configuration Pack
 
 This pack documents the Cisco Packet Tracer implementation of the **Small Business Network Infrastructure Design & Implementation** project.
 

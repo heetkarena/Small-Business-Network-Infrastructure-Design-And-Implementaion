@@ -1,0 +1,178 @@
+! ============================================================
+! DEVICE: R1-EDGE
+! ROLE:
+! - Default gateway for all company VLANs.
+! - Router-on-a-stick using G0/0 subinterfaces.
+! - DHCP relay for client VLANs.
+! - Guest network filtering with an inbound extended ACL.
+! - SSH management restricted to the ADMIN subnet.
+!
+! WHY THESE COMMANDS ARE HERE:
+! Inter-VLAN gateways and guest filtering belong on R1 because
+! it is the Layer 3 gateway through which VLAN traffic passes.
+! DHCP relay also belongs on each client VLAN gateway because
+! DHCP broadcasts do not cross routers by themselves.
+! ============================================================
+
+enable
+configure terminal
+
+! Give the router a recognizable identity and avoid DNS lookup
+! delays when a mistyped CLI command is entered.
+hostname R1-EDGE
+no ip domain-lookup
+
+! If an enable secret was configured on this router during your build,
+! retain the exact value from your running-config; it is not assumed here.
+
+! Encrypts plaintext line passwords in the configuration display.
+! This is basic obfuscation, not modern password protection.
+service password-encryption
+
+! Domain name is required by IOS when generating RSA keys for SSH.
+ip domain-name aevoratechnologies.local
+
+! Local account used for SSH authentication.
+username admin privilege 15 secret Admin@12345
+
+! Generate an RSA key pair. If the Packet Tracer IOS supports 2048,
+! prefer 2048; otherwise use 1024 for this simulated lab.
+crypto key generate rsa modulus 1024
+ip ssh version 2
+
+! -------------------- LAN trunk / VLAN gateways --------------------
+! G0/0 connects to SW1-CORE Gi0/1 as an 802.1Q trunk.
+! The physical interface has no IP; each VLAN gets a subinterface.
+interface gigabitEthernet 0/0
+ description TRUNK_TO_SW1_CORE_GI0_1
+ no shutdown
+exit
+
+! VLAN 10: ADMIN gateway.
+interface gigabitEthernet 0/0.10
+ description VLAN10_ADMIN_GATEWAY
+ encapsulation dot1Q 10
+ ip address 192.168.10.1 255.255.255.0
+ ! Relay DHCP broadcasts from VLAN 10 to the central DHCP server.
+ ip helper-address 192.168.50.10
+exit
+
+! VLAN 20: HR gateway.
+interface gigabitEthernet 0/0.20
+ description VLAN20_HR_GATEWAY
+ encapsulation dot1Q 20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 192.168.50.10
+exit
+
+! VLAN 30: IT gateway.
+interface gigabitEthernet 0/0.30
+ description VLAN30_IT_GATEWAY
+ encapsulation dot1Q 30
+ ip address 192.168.30.1 255.255.255.0
+ ip helper-address 192.168.50.10
+exit
+
+! VLAN 40: EMPLOYEES gateway.
+interface gigabitEthernet 0/0.40
+ description VLAN40_EMPLOYEES_GATEWAY
+ ip address 192.168.40.1 255.255.255.0
+ encapsulation dot1Q 40
+ ip helper-address 192.168.50.10
+exit
+
+! VLAN 50: SERVER network.
+! No helper-address is needed here because the DHCP/DNS server
+! itself is located in this subnet and has a static IP address.
+interface gigabitEthernet 0/0.50
+ description VLAN50_SERVERS_GATEWAY
+ encapsulation dot1Q 50
+ ip address 192.168.50.1 255.255.255.0
+exit
+
+! VLAN 60: GUEST gateway.
+! DHCP relay is required because guest clients use the central
+! DHCP server in VLAN 50.
+interface gigabitEthernet 0/0.60
+ description VLAN60_GUEST_GATEWAY
+ encapsulation dot1Q 60
+ ip address 192.168.60.1 255.255.255.0
+ ip helper-address 192.168.50.10
+exit
+
+! VLAN 99: management gateway for switch management.
+! No DHCP relay is used; the switch management address is static.
+interface gigabitEthernet 0/0.99
+ description VLAN99_MANAGEMENT_GATEWAY
+ encapsulation dot1Q 99
+ ip address 192.168.99.1 255.255.255.0
+exit
+
+! -------------------- Router-to-router transit --------------------
+! G0/1 connects to R2-ISP G0/0 over 10.0.0.0/30.
+interface gigabitEthernet 0/1
+ description TRANSIT_TO_R2_ISP_G0_0
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+exit
+
+! Send destinations not in R1's local routing table toward R2.
+! This does NOT provide Internet access unless R2 has an onward
+! external connection and a valid route beyond it.
+ip route 0.0.0.0 0.0.0.0 10.0.0.1
+
+! -------------------- Guest network access control --------------------
+! This extended ACL is applied INBOUND on the guest VLAN gateway.
+! It permits DHCP and DNS, blocks guest access to internal company
+! subnets, then permits traffic to other destinations.
+!
+! The ACL belongs on R1's VLAN 60 gateway because guest traffic
+! enters the routed network through this interface.
+ip access-list extended GUEST_RESTRICTION
+ permit udp any eq 68 any eq 67
+ permit udp 192.168.60.0 0.0.0.255 host 192.168.50.10 eq 53
+ permit tcp 192.168.60.0 0.0.0.255 host 192.168.50.10 eq 53
+ deny ip 192.168.60.0 0.0.0.255 192.168.10.0 0.0.0.255
+ deny ip 192.168.60.0 0.0.0.255 192.168.20.0 0.0.0.255
+ deny ip 192.168.60.0 0.0.0.255 192.168.30.0 0.0.0.255
+ deny ip 192.168.60.0 0.0.0.255 192.168.40.0 0.0.0.255
+ deny ip 192.168.60.0 0.0.0.255 192.168.50.0 0.0.0.255
+ deny ip 192.168.60.0 0.0.0.255 192.168.99.0 0.0.0.255
+ permit ip 192.168.60.0 0.0.0.255 any
+exit
+
+interface gigabitEthernet 0/0.60
+ ip access-group GUEST_RESTRICTION in
+exit
+
+! -------------------- SSH management access control --------------------
+! Only ADMIN subnet hosts are permitted to open VTY management
+! sessions. This standard ACL is attached to the VTY lines, not
+! to a LAN interface, because it filters remote management sources.
+ip access-list standard SSH-MANAGEMENT
+ permit 192.168.10.0 0.0.0.255
+ deny any
+exit
+
+line vty 0 4
+ login local
+ transport input ssh
+ access-class SSH-MANAGEMENT in
+exit
+
+! Login lockout policy. If unsupported by the simulated IOS,
+! omit this command and document the limitation.
+login block-for 120 attempts 3 within 60
+
+! Display a warning when an administrator connects.
+banner motd #AUTHORIZED ACCESS ONLY - AEVVORA TECHNOLOGIES#
+
+end
+write memory
+
+! -------------------- Useful verification commands --------------------
+! show ip interface brief
+! show ip route
+! show access-lists
+! show ip ssh
+! show running-config

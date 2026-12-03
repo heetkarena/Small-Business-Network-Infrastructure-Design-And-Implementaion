@@ -1,0 +1,209 @@
+! ============================================================
+! DEVICE: SW1-CORE (Cisco Catalyst 2960 in Packet Tracer)
+! ROLE:
+! - Layer 2 access switching.
+! - VLAN creation and endpoint port assignment.
+! - 802.1Q trunk to R1-EDGE.
+! - Port security and unused-port shutdown.
+! - Management SVI in VLAN 99 and SSH administration.
+!
+! WHY THESE COMMANDS ARE HERE:
+! VLANs, access ports, trunks and port security are Layer 2
+! switching functions, so they belong on SW1 rather than R1.
+! The switch SVI provides an IP address for managing the switch;
+! it does not perform inter-VLAN routing on this Layer 2 switch.
+! ============================================================
+
+enable
+configure terminal
+
+hostname SW1-CORE
+no ip domain-lookup
+enable secret Network@123
+service password-encryption
+ip domain-name aevoratechnologies.local
+username admin privilege 15 secret Admin@12345
+
+! SSH setup for secure remote management.
+crypto key generate rsa modulus 1024
+ip ssh version 2
+
+! -------------------- VLAN database --------------------
+vlan 10
+ name ADMIN
+exit
+vlan 20
+ name HR
+exit
+vlan 30
+ name IT
+exit
+vlan 40
+ name EMPLOYEES
+exit
+vlan 50
+ name SERVERS
+exit
+vlan 60
+ name GUEST
+exit
+vlan 99
+ name MANAGEMENT
+exit
+
+! -------------------- Access-port VLAN assignments --------------------
+! ADMIN endpoints.
+interface range fastEthernet 0/1 - 2
+ description ADMIN_ENDPOINTS
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+exit
+
+! HR endpoints.
+interface range fastEthernet 0/3 - 4
+ description HR_ENDPOINTS
+ switchport mode access
+ switchport access vlan 20
+ no shutdown
+exit
+
+! IT endpoints.
+interface range fastEthernet 0/5 - 6
+ description IT_ENDPOINTS
+ switchport mode access
+ switchport access vlan 30
+ no shutdown
+exit
+
+! EMPLOYEE endpoints.
+interface range fastEthernet 0/7 - 8
+ description EMPLOYEE_ENDPOINTS
+ switchport mode access
+ switchport access vlan 40
+ no shutdown
+exit
+
+! Central DHCP/DNS and WEB servers belong to the server VLAN.
+interface fastEthernet 0/9
+ description SRV_DNS_DHCP
+ switchport mode access
+ switchport access vlan 50
+ no shutdown
+exit
+
+interface fastEthernet 0/10
+ description SRV_WEB
+ switchport mode access
+ switchport access vlan 50
+ no shutdown
+exit
+
+! Guest access point is connected to the guest VLAN.
+interface fastEthernet 0/11
+ description AP_GUEST
+ switchport mode access
+ switchport access vlan 60
+ no shutdown
+exit
+
+! Printer is assigned to the employee VLAN.
+interface fastEthernet 0/12
+ description PRINTER_01
+ switchport mode access
+ switchport access vlan 40
+ no shutdown
+exit
+
+! -------------------- Port security --------------------
+! Sticky learning records learned MAC addresses in the running
+! configuration. 'restrict' drops violating frames and increments
+! counters without shutting the port.
+!
+! One endpoint is expected on ordinary user/server/printer ports.
+! The AP port allows two MAC addresses for the guest wireless
+! clients in this Packet Tracer design.
+interface range fastEthernet 0/1 - 10
+ switchport port-security
+ switchport port-security maximum 1
+ switchport port-security mac-address sticky
+ switchport port-security violation restrict
+exit
+
+interface fastEthernet 0/11
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security violation restrict
+exit
+
+interface fastEthernet 0/12
+ switchport port-security
+ switchport port-security maximum 1
+ switchport port-security mac-address sticky
+ switchport port-security violation restrict
+exit
+
+! -------------------- Trunk to R1-EDGE --------------------
+! Gi0/1 carries all required VLAN tags to the router-on-a-stick
+! subinterfaces. The 2960 uses 802.1Q trunking by default.
+interface gigabitEthernet 0/1
+ description TRUNK_TO_R1_EDGE_G0_0
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30,40,50,60,99
+ no shutdown
+exit
+
+! -------------------- Switch management --------------------
+! VLAN 99 SVI is the switch's management IP. It is not a gateway
+! for client VLANs. The default-gateway points to R1's VLAN 99 IP.
+interface vlan 99
+ description SWITCH_MANAGEMENT_SVI
+ ip address 192.168.99.2 255.255.255.0
+ no shutdown
+exit
+ip default-gateway 192.168.99.1
+
+! Restrict SSH management sessions to the ADMIN subnet.
+ip access-list standard SSH-MANAGEMENT
+ permit 192.168.10.0 0.0.0.255
+ deny any
+exit
+
+line vty 0 15
+ login local
+ transport input ssh
+ access-class SSH-MANAGEMENT in
+exit
+
+! Basic login protection. If unsupported by this Packet Tracer IOS,
+! omit it and note the simulation limitation.
+login block-for 120 attempts 3 within 60
+
+banner motd #AUTHORIZED ACCESS ONLY - AEVVORA TECHNOLOGIES#
+
+! -------------------- Disable unused access interfaces --------------------
+! Fa0/13-24 and Gi0/2 are unused in the documented topology.
+! Administratively shutting them reduces the risk of someone
+! connecting an unauthorized endpoint to an unused wall port.
+interface range fastEthernet 0/13 - 24
+ description UNUSED_PORT_SECURITY
+ shutdown
+exit
+
+interface gigabitEthernet 0/2
+ description UNUSED_PORT_SECURITY
+ shutdown
+exit
+
+end
+write memory
+
+! -------------------- Useful verification commands --------------------
+! show vlan brief
+! show interfaces trunk
+! show ip interface brief
+! show port-security
+! show port-security address
+! show access-lists
+! show running-config

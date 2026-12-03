@@ -1,0 +1,54 @@
+! ============================================================
+! DEVICE: R2-ISP
+! ROLE:
+! - Upstream router connected to R1-EDGE.
+! - Holds return routes to all internal company VLANs.
+!
+! WHY THESE COMMANDS ARE HERE:
+! R2 needs routes back to the company VLANs so replies can return
+! to internal clients. These routes belong on R2 because R2 is the
+! next-hop router receiving traffic from R1.
+!
+! FINAL PROJECT SCOPE:
+! G0/1 is intentionally unassigned and shutdown. No R3 was added,
+! so no NAT, NAT overload, or Internet-facing default route is used.
+! ============================================================
+
+enable
+configure terminal
+
+hostname R2-ISP
+no ip domain-lookup
+
+! Transit link back to R1-EDGE.
+interface gigabitEthernet 0/0
+ description TRANSIT_TO_R1_EDGE_G0_1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+exit
+
+! Static return routes for each internal VLAN.
+! The next hop is R1-EDGE's transit address, 10.0.0.2.
+ip route 192.168.10.0 255.255.255.0 10.0.0.2
+ip route 192.168.20.0 255.255.255.0 10.0.0.2
+ip route 192.168.30.0 255.255.255.0 10.0.0.2
+ip route 192.168.40.0 255.255.255.0 10.0.0.2
+ip route 192.168.50.0 255.255.255.0 10.0.0.2
+ip route 192.168.60.0 255.255.255.0 10.0.0.2
+ip route 192.168.99.0 255.255.255.0 10.0.0.2
+
+! G0/1 is not used in the final topology because R3-INTERNET
+! was deliberately not added. Leave it unassigned and shutdown.
+interface gigabitEthernet 0/1
+ description UNUSED_NO_EXTERNAL_ROUTER_IN_FINAL_TOPOLOGY
+ shutdown
+exit
+
+end
+write memory
+
+! -------------------- Useful verification commands --------------------
+! show ip interface brief
+! show ip route
+! ping 10.0.0.2
+! ping 10.0.0.1
